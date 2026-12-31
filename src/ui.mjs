@@ -44,6 +44,9 @@ function bar(value, width = 20) {
 
 function remaining(value) { return value == null ? null : Math.max(0, 100 - Number(value)); }
 function percent(value) { return value == null ? "未知" : Number(value).toFixed(1) + "%"; }
+function manualStatus(value) {
+  return ({ completed: "正常结束", usageLimited: "额度中断", failed: "额度失败", cancelled: "已取消", unknown: "待识别" })[value] || value || "待检查";
+}
 function row(value = "") { return "│" + pad(value, INNER_WIDTH) + "│"; }
 function divider() { return "├" + "─".repeat(INNER_WIDTH) + "┤"; }
 
@@ -73,7 +76,7 @@ export function dashboard(state, quota, message = "") {
     lines.push(divider());
     lines.push(row("手动监测会话"));
     for (const [index, item] of manual.slice(0, 6).entries()) {
-      const detail = item.lastAction || item.lastStatus || "等待检查";
+      const detail = item.lastAction || manualStatus(item.lastStatus);
       lines.push(row(String(index + 1).padStart(2, " ") + ". " + (item.title || "<待识别标题>") + "  " + detail));
     }
   }

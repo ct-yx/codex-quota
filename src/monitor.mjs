@@ -28,6 +28,12 @@ async function chooseExclusions(candidates, nonInteractive) {
 
 function candidateKey(item, reset) { return item.sessionId + ":" + String(reset || ""); }
 
+async function updateDraftStatus(thread) {
+  if (thread.lastStatus !== "completed") return;
+  const draft = await readCodexDraft(thread.title);
+  thread.lastDraftStatus = draft.ok ? (draft.text ? "已读取" : "输入框为空") : (draft.mismatch ? "当前未打开该会话" : (draft.detail || "无法读取"));
+}
+
 async function processManualThreads(state, resetAt) {
   const details = [];
   for (const thread of state.manualThreads || []) {
@@ -44,7 +50,7 @@ async function processManualThreads(state, resetAt) {
       message = RESUME_MESSAGE;
     } else if (inspected.status === "completed") {
       const draft = await readCodexDraft(thread.title);
-      thread.lastDraftStatus = draft.ok ? (draft.text ? "已读取" : "输入框为空") : (draft.mismatch ? "当前未打开该会话" : draft.detail);
+      thread.lastDraftStatus = draft.ok ? (draft.text ? "已读取" : "输入框为空") : (draft.mismatch ? "当前未打开该会话" : (draft.detail || "无法读取"));
       if (draft.ok && draft.text) message = draft.text;
     }
     if (!message) continue;
@@ -74,6 +80,7 @@ async function addManualThread(state, input) {
     lastActionAt: null,
     queueDetail: null,
   };
+  await updateDraftStatus(entry);
   state.manualThreads = (state.manualThreads || []).filter((item) => item.threadId !== entry.threadId);
   state.manualThreads.push(entry);
   await saveState(state);
@@ -199,6 +206,7 @@ export async function runMonitor(options = {}) {
     // 新一轮启动时，如果 5 小时额度仍有剩余，清掉旧周期的候选。
     state.trackedSessions = [];
   }
+  for (const thread of state.manualThreads || []) await updateDraftStatus(thread);
   await saveState(state);
 
   let previous = quota;

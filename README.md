@@ -23,7 +23,7 @@
     codex-quota resume
     codex-quota config --interval 60 --since 24h
 
-截止时间按 America/Los_Angeles 解释。不带 --until 或 --for 时持续监控，直到周额度刷新、周额度用完、额度状态不可判定或手动停止。监控运行中按 `A` 可直接在仪表盘底部添加线程链接，按回车提交，按 `Esc` 取消。
+截止时间按 America/Los_Angeles 解释。不带 --until 或 --for 时持续监控，直到周额度刷新、周额度用完、额度状态不可判定或手动停止。监控运行中按 `A` 可直接在仪表盘底部添加线程链接，按 `D` 输入编号或线程链接移除会话，按回车提交，按 `Esc` 取消。
 
 ## 手动登记 Codex 会话
 

@@ -80,10 +80,26 @@ async function addManualThread(state, input) {
   return entry;
 }
 
+async function removeManualThread(state, input) {
+  const value = String(input || "").trim();
+  const items = state.manualThreads || [];
+  const index = Number(value) - 1;
+  let targetIndex = Number.isInteger(index) && index >= 0 && index < items.length ? index : -1;
+  if (targetIndex < 0) {
+    const reference = parseThreadReference(value);
+    targetIndex = items.findIndex((item) => item.threadId === reference.threadId);
+  }
+  if (targetIndex < 0) throw new Error("找不到要移除的手动监测会话");
+  const [removed] = items.splice(targetIndex, 1);
+  state.manualThreads = items;
+  await saveState(state);
+  return removed;
+}
+
 function attachDashboardKeyboard({ state, render, submit, stop }) {
   if (!process.stdin.isTTY || typeof process.stdin.setRawMode !== "function") return () => {};
   emitKeypressEvents(process.stdin);
-  const input = { active: false, value: "" };
+  const input = { active: false, kind: "add", value: "" };
   let busy = false;
   const onKeypress = async (text, key = {}) => {
     if (busy) return;
@@ -91,6 +107,12 @@ function attachDashboardKeyboard({ state, render, submit, stop }) {
       if (key.ctrl && key.name === "c") { stop(); return; }
       if (key.name === "a" || text === "a") {
         input.active = true;
+        input.kind = "add";
+        input.value = "";
+        render(input);
+      } else if (key.name === "d" || text === "d") {
+        input.active = true;
+        input.kind = "remove";
         input.value = "";
         render(input);
       }
@@ -110,10 +132,11 @@ function attachDashboardKeyboard({ state, render, submit, stop }) {
       if (!value) return;
       busy = true;
       try {
-        const entry = await submit(value);
+        const kind = input.kind;
+        const entry = await submit(kind, value);
         input.active = false;
         input.value = "";
-        render(input, "已加入：" + entry.title);
+        render(input, (kind === "remove" ? "已移除：" : "已加入：") + entry.title);
       } catch (error) {
         render(input, "添加失败：" + error.message);
       } finally {
@@ -196,7 +219,7 @@ export async function runMonitor(options = {}) {
         input.value = currentInput.value;
         renderDashboard(overrideMessage || message);
       },
-      submit: (value) => addManualThread(state, value),
+      submit: (kind, value) => kind === "remove" ? removeManualThread(state, value) : addManualThread(state, value),
       stop: () => { state.stopRequested = true; },
     });
   }

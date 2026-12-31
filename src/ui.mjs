@@ -84,8 +84,10 @@ export function dashboard(state, quota, message = "", input = null) {
     }
   }
   lines.push(divider());
-  if (input?.active) lines.push(row("添加线程链接：" + input.value + "▌"));
-  else lines.push(row(message || state.stopReason || "按 A 添加线程链接 · Ctrl+C 停止 · 另一个终端可执行 codex-quota stop"));
+  if (input?.active) {
+    const prompt = input.kind === "remove" ? "移除会话（输入编号或线程链接）：" : "添加线程链接：";
+    lines.push(row(prompt + input.value + "▌"));
+  } else lines.push(row(message || state.stopReason || "按 A 添加 · D 移除 · Ctrl+C 停止 · 另一个终端可执行 codex-quota stop"));
   lines.push("╰" + "─".repeat(INNER_WIDTH) + "╯");
   process.stdout.write("\x1b[2J\x1b[H\x1b[?25l" + lines.join("\n") + "\n");
 }

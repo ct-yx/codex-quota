@@ -50,7 +50,7 @@ function manualStatus(value) {
 function row(value = "") { return "│" + pad(value, INNER_WIDTH) + "│"; }
 function divider() { return "├" + "─".repeat(INNER_WIDTH) + "┤"; }
 
-export function dashboard(state, quota, message = "") {
+export function dashboard(state, quota, message = "", input = null) {
   const five = quota?.fiveHour;
   const weekly = quota?.weekly;
   const lines = [
@@ -76,12 +76,16 @@ export function dashboard(state, quota, message = "") {
     lines.push(divider());
     lines.push(row("手动监测会话"));
     for (const [index, item] of manual.slice(0, 6).entries()) {
+      const number = String(index + 1).padStart(2, " ");
       const detail = item.lastAction || manualStatus(item.lastStatus);
-      lines.push(row(String(index + 1).padStart(2, " ") + ". " + (item.title || "<待识别标题>") + "  " + detail));
+      lines.push(row(number + ". " + (item.title || "<待识别标题>")));
+      lines.push(row("    " + (item.url || ("codex://threads/" + item.threadId))));
+      lines.push(row("    历史状态：" + detail + "    草稿：" + (item.lastDraftStatus || "未读取")));
     }
   }
   lines.push(divider());
-  lines.push(row(message || state.stopReason || "Ctrl+C 停止 · 另一个终端可执行 codex-quota stop"));
+  if (input?.active) lines.push(row("添加线程链接：" + input.value + "▌"));
+  else lines.push(row(message || state.stopReason || "按 A 添加线程链接 · Ctrl+C 停止 · 另一个终端可执行 codex-quota stop"));
   lines.push("╰" + "─".repeat(INNER_WIDTH) + "╯");
   process.stdout.write("\x1b[2J\x1b[H\x1b[?25l" + lines.join("\n") + "\n");
 }

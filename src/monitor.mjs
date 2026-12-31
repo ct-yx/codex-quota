@@ -1,9 +1,11 @@
 import readline from "node:readline/promises";
+import { emitKeypressEvents } from "node:readline";
 import process from "node:process";
 import { inspectThread, scanCandidates } from "./sessions.mjs";
 import { readQuota } from "./quota.mjs";
 import { queueResume, RESUME_MESSAGE } from "./queue.mjs";
 import { readCodexDraft } from "./draft.mjs";
+import { parseThreadReference } from "./threads.mjs";
 import { loadState, saveState } from "./state.mjs";
 import { dashboard, clearDashboard } from "./ui.mjs";
 
@@ -56,6 +58,82 @@ async function processManualThreads(state, resetAt) {
   return details;
 }
 
+async function addManualThread(state, input) {
+  const reference = parseThreadReference(input);
+  const inspected = await inspectThread(reference.threadId);
+  const entry = {
+    threadId: reference.threadId,
+    url: reference.url,
+    title: inspected.title || "<待识别标题>",
+    enabled: true,
+    lastStatus: inspected.status || "unknown",
+    lastReason: inspected.reason || null,
+    lastCheckedAt: inspected.updatedAt || Date.now(),
+    lastDraftStatus: null,
+    lastAction: null,
+    lastActionAt: null,
+    queueDetail: null,
+  };
+  state.manualThreads = (state.manualThreads || []).filter((item) => item.threadId !== entry.threadId);
+  state.manualThreads.push(entry);
+  await saveState(state);
+  return entry;
+}
+
+function attachDashboardKeyboard({ state, render, submit, stop }) {
+  if (!process.stdin.isTTY || typeof process.stdin.setRawMode !== "function") return () => {};
+  emitKeypressEvents(process.stdin);
+  const input = { active: false, value: "" };
+  let busy = false;
+  const onKeypress = async (text, key = {}) => {
+    if (busy) return;
+    if (!input.active) {
+      if (key.ctrl && key.name === "c") { stop(); return; }
+      if (key.name === "a" || text === "a") {
+        input.active = true;
+        input.value = "";
+        render(input);
+      }
+      return;
+    }
+    if (key.name === "escape") {
+      input.active = false;
+      input.value = "";
+      render(input);
+      return;
+    }
+    if (key.ctrl && key.name === "c") { input.active = false; stop(); return; }
+    if (key.name === "backspace") {
+      input.value = Array.from(input.value).slice(0, -1).join("");
+    } else if (key.name === "return" || key.name === "enter") {
+      const value = input.value.trim();
+      if (!value) return;
+      busy = true;
+      try {
+        const entry = await submit(value);
+        input.active = false;
+        input.value = "";
+        render(input, "已加入：" + entry.title);
+      } catch (error) {
+        render(input, "添加失败：" + error.message);
+      } finally {
+        busy = false;
+      }
+      return;
+    } else if (text && !key.ctrl && !key.meta) {
+      input.value += text;
+    }
+    render(input);
+  };
+  process.stdin.on("keypress", onKeypress);
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  return () => {
+    process.stdin.off("keypress", onKeypress);
+    process.stdin.setRawMode(false);
+  };
+}
+
 export async function runMonitor(options = {}) {
   let state = await loadState();
   state.running = true;
@@ -103,7 +181,25 @@ export async function runMonitor(options = {}) {
   let previous = quota;
   let message = quota.error || "";
   const useDashboard = options.dashboard !== false && Boolean(process.stdout.isTTY);
-  if (useDashboard) dashboard(state, quota, "监控已启动，等待 5 小时额度刷新");
+  const input = { active: false, value: "" };
+  const renderDashboard = (overrideMessage = message) => {
+    if (useDashboard) dashboard(state, quota, overrideMessage, input);
+  };
+  let keyboardCleanup = () => {};
+  if (useDashboard) {
+    message = "监控已启动，等待 5 小时额度刷新";
+    renderDashboard();
+    keyboardCleanup = attachDashboardKeyboard({
+      state,
+      render: (currentInput, overrideMessage) => {
+        input.active = currentInput.active;
+        input.value = currentInput.value;
+        renderDashboard(overrideMessage || message);
+      },
+      submit: (value) => addManualThread(state, value),
+      stop: () => { state.stopRequested = true; },
+    });
+  }
   const onSignal = () => { state.stopRequested = true; };
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
@@ -150,7 +246,7 @@ export async function runMonitor(options = {}) {
       state.lastQuota = quota;
       state.running = true;
       await saveState(state);
-      if (useDashboard) dashboard(state, quota, message);
+      renderDashboard();
       previous = quota;
       await sleep(Math.max(5, Number(state.config.interval)) * 1000);
     }
@@ -160,6 +256,7 @@ export async function runMonitor(options = {}) {
     await saveState(state);
     process.removeListener("SIGINT", onSignal);
     process.removeListener("SIGTERM", onSignal);
+    keyboardCleanup();
     if (useDashboard) clearDashboard();
   }
   return 0;

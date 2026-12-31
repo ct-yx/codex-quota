@@ -89,16 +89,7 @@ async function doctor(requestAccess) {
   }
   if (Array.isArray(safeResult.attachments)) {
     safeResult.attachmentNames = safeResult.attachments.map((item) => item.name).filter(Boolean);
-    safeResult.attachmentPathsResolved = safeResult.attachments.filter((item) => item.path).length;
     delete safeResult.attachments;
-  }
-  if (Array.isArray(safeResult.imageAttachments)) {
-    safeResult.imageAttachmentCount = safeResult.imageAttachments.length;
-    delete safeResult.imageAttachments;
-  }
-  if (Array.isArray(safeResult.unsupportedAttachments)) {
-    safeResult.unsupportedAttachmentCount = safeResult.unsupportedAttachments.length;
-    delete safeResult.unsupportedAttachments;
   }
   console.log(JSON.stringify(safeResult, null, 2));
   if (!result.ok && process.platform === "darwin") {

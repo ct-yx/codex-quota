@@ -3,8 +3,8 @@ import { emitKeypressEvents } from "node:readline";
 import process from "node:process";
 import { inspectThread, scanCandidates } from "./sessions.mjs";
 import { readQuota } from "./quota.mjs";
-import { queueResume, resumeWithImages, RESUME_MESSAGE } from "./queue.mjs";
-import { readCodexDraft } from "./draft.mjs";
+import { queueResume, RESUME_MESSAGE } from "./queue.mjs";
+import { readCodexDraft, sendCodexDraft } from "./draft.mjs";
 import { parseThreadReference } from "./threads.mjs";
 import { loadState, saveState } from "./state.mjs";
 import { dashboard, clearDashboard } from "./ui.mjs";
@@ -33,9 +33,7 @@ function draftStatus(draft) {
   if (!draft.ok) return draft.mismatch ? "当前未打开该会话" : (draft.detail || "无法读取");
   if (draft.hasAttachments) {
     const names = (draft.attachments || []).map((item) => item.name).join("、");
-    if (draft.unresolvedAttachments) return "含附件：" + (names || "未命名附件") + "，引用未解析，未自动发送";
-    if (draft.unsupportedAttachments?.length) return "含附件：" + (names || "未命名附件") + "，官方恢复不支持此类附件，未自动发送";
-    return "含图片附件：" + (names || "未命名附件") + "，等待图片恢复";
+    return "含附件：" + (names || "未命名附件") + "，将点击发送";
   }
   return draft.text ? "已读取" : "输入框为空";
 }
@@ -58,25 +56,25 @@ async function processManualThreads(state, resetAt) {
     const key = "manual:" + thread.threadId + ":" + String(resetAt || "") + ":" + inspected.status;
     if (state.resumedKeys.includes(key)) continue;
     let message = null;
-    let imagePaths = [];
     if (inspected.status === "usageLimited" || inspected.status === "failed") {
       message = RESUME_MESSAGE;
     } else if (inspected.status === "completed") {
       const draft = await readCodexDraft(thread.title);
       thread.lastDraftStatus = draftStatus(draft);
       if (draft.ok && draft.hasAttachments) {
-        if (draft.unresolvedAttachments || draft.unsupportedAttachments?.length || !draft.imageAttachments?.length) {
-          details.push(thread.title + "：含附件，未自动发送");
-          continue;
-        }
-        imagePaths = draft.imageAttachments.map((item) => item.path);
+        const sent = await sendCodexDraft(thread.title);
+        thread.lastAction = "Codex 富内容草稿";
+        thread.queueDetail = sent.detail;
+        thread.lastActionAt = Date.now();
+        if (sent.ok) state.resumedKeys.push(key);
+        details.push(thread.title + "：" + (sent.ok ? "已点击发送" : sent.detail));
+        continue;
       }
       if (draft.ok && draft.text) message = draft.text;
-      if (draft.ok && draft.hasAttachments && !message) message = "继续处理刚才的内容。";
     }
     if (!message) continue;
-    const result = imagePaths.length ? await resumeWithImages(thread.threadId, message, imagePaths) : await queueResume(thread.threadId, message);
-    thread.lastAction = imagePaths.length ? "Codex 图片草稿" : (message === RESUME_MESSAGE ? "额度提示" : "Codex 草稿");
+    const result = await queueResume(thread.threadId, message);
+    thread.lastAction = message === RESUME_MESSAGE ? "额度提示" : "Codex 草稿";
     thread.queueDetail = result.detail;
     thread.lastActionAt = Date.now();
     state.resumedKeys.push(key);

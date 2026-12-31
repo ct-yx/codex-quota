@@ -95,6 +95,7 @@ let appElement = AXUIElementCreateApplication(application.processIdentifier)
 let windows = children(appElement)
 var conversationTitle: String?
 var textAreas: [TextArea] = []
+var textAreaElements: [AXUIElement] = []
 var attachments: [Attachment] = []
 
 func combinedLabel(_ element: AXUIElement) -> String {
@@ -108,38 +109,43 @@ func isRemovalControl(_ element: AXUIElement) -> Bool {
     let role = stringAttribute(element, kAXRoleAttribute) ?? ""
     guard role == "AXButton" else { return false }
     let label = combinedLabel(element)
-    return ["移除", "删除", "remove", "delete", "attachment"].contains(where: { label.contains($0) })
+    return ["移除", "remove"].contains(where: { label.contains($0) })
 }
 
-func containsRemovalControl(_ element: AXUIElement, depth: Int = 0) -> Bool {
-    if depth > 10 { return false }
-    if isRemovalControl(element) { return true }
-    return children(element).contains { containsRemovalControl($0, depth: depth + 1) }
-}
-
-func looksLikeAttachmentName(_ value: String) -> Bool {
-    let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty else { return false }
-    let extensionName = (name as NSString).pathExtension.lowercased()
-    return ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "pdf", "txt", "csv", "doc", "docx", "xls", "xlsx", "zip"].contains(extensionName)
-}
-
-func collectAttachmentLabels(_ element: AXUIElement, depth: Int = 0) {
-    if depth > 8 { return }
-    let role = stringAttribute(element, kAXRoleAttribute) ?? ""
-    let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute]
-        .compactMap { stringAttribute(element, $0)?.trimmingCharacters(in: .whitespacesAndNewlines) }
-    if !isRemovalControl(element) {
-        for label in labels where role == "AXPopUpButton" || ((role == "AXButton" || role == "AXStaticText") && looksLikeAttachmentName(label)) {
-            attachments.append(Attachment(name: label))
+func quotedName(_ label: String) -> String? {
+    for pair in [("“", "”"), ("\"", "\""), ("‘", "’")] {
+        if let start = label.range(of: pair.0)?.upperBound,
+           let end = label.range(of: pair.1, range: start..<label.endIndex)?.lowerBound {
+            let name = String(label[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { return name }
         }
     }
-    for child in children(element) { collectAttachmentLabels(child, depth: depth + 1) }
+    return nil
 }
 
+var unresolvedRemovalControls = 0
+
 func collectAttachments(_ element: AXUIElement) {
-    guard containsRemovalControl(element) else { return }
-    collectAttachmentLabels(element)
+    let kids = children(element)
+    let removals = kids.filter { isRemovalControl($0) }
+    guard !removals.isEmpty else { return }
+    for removal in removals {
+        let removalLabel = [kAXTitleAttribute, kAXDescriptionAttribute]
+            .compactMap { stringAttribute(removal, $0)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first ?? ""
+        var matched: String?
+        for child in kids where !isRemovalControl(child) {
+            let role = stringAttribute(child, kAXRoleAttribute) ?? ""
+            guard role == "AXPopUpButton" else { continue }
+            let title = stringAttribute(child, kAXTitleAttribute)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !title.isEmpty, removalLabel.contains(title) else { continue }
+            matched = title
+            break
+        }
+        if matched == nil { matched = quotedName(removalLabel) }
+        if let name = matched, !name.isEmpty { attachments.append(Attachment(name: name)) }
+        else { unresolvedRemovalControls += 1 }
+    }
 }
 
 func visit(_ element: AXUIElement, depth: Int) {
@@ -154,6 +160,7 @@ func visit(_ element: AXUIElement, depth: Int) {
     if role == "AXTextArea" {
         let value = stringAttribute(element, kAXValueAttribute) ?? ""
         textAreas.append(TextArea(text: value, focused: boolAttribute(element, kAXFocusedAttribute)))
+        textAreaElements.append(element)
     }
     for child in children(element) { visit(child, depth: depth + 1) }
 }
@@ -168,6 +175,70 @@ guard let focusedWindow = elementAttribute(appElement, kAXFocusedWindowAttribute
 }
 visit(focusedWindow, depth: 0)
 
+func argumentValue(_ name: String) -> String? {
+    let args = CommandLine.arguments
+    guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
+    return args[index + 1]
+}
+
+func emit(_ result: Result) {
+    let data = try! JSONEncoder().encode(result)
+    FileHandle.standardOutput.write(data)
+}
+
+func findSendButton(_ element: AXUIElement, depth: Int = 0) -> AXUIElement? {
+    if depth > 10 { return nil }
+    for child in children(element) {
+        let role = stringAttribute(child, kAXRoleAttribute) ?? ""
+        let title = stringAttribute(child, kAXTitleAttribute) ?? ""
+        if role == "AXButton" && (title == "发送" || title == "Send") { return child }
+        if let found = findSendButton(child, depth: depth + 1) { return found }
+    }
+    return nil
+}
+
+func sendButtonFor(_ textArea: AXUIElement) -> AXUIElement? {
+    var current: AXUIElement? = textArea
+    for _ in 0..<10 {
+        guard let element = current else { return nil }
+        if let button = findSendButton(element) { return button }
+        current = elementAttribute(element, kAXParentAttribute)
+    }
+    return nil
+}
+
+let sendRequested = CommandLine.arguments.contains("--send")
+if sendRequested {
+    let expected = (argumentValue("--expect-title") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let actual = (conversationTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    if !expected.isEmpty && expected != actual {
+        emit(Result(ok: false, title: actual, text: nil, focused: false, attachments: [], attachmentsKnown: false, axTrusted: axTrusted, axError: nil, error: "当前打开的 Codex 会话不是登记的会话"))
+        exit(0)
+    }
+    let focusedIndex = textAreas.firstIndex(where: { $0.focused })
+    let nonEmptyIndices = textAreas.indices.filter { !textAreas[$0].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    let fallbackIndex = nonEmptyIndices.first(where: { textAreas[$0].focused }) ?? nonEmptyIndices.max(by: { textAreas[$0].text.count < textAreas[$1].text.count })
+    guard let index = focusedIndex ?? fallbackIndex ?? (textAreas.isEmpty ? nil : 0) else {
+        emit(Result(ok: false, title: actual, text: nil, focused: false, attachments: [], attachmentsKnown: false, axTrusted: axTrusted, axError: nil, error: "找不到 Codex 输入框"))
+        exit(0)
+    }
+    guard let button = sendButtonFor(textAreaElements[index]) else {
+        emit(Result(ok: false, title: actual, text: nil, focused: false, attachments: [], attachmentsKnown: false, axTrusted: axTrusted, axError: nil, error: "找不到 Codex 发送按钮"))
+        exit(0)
+    }
+    if !boolAttribute(button, kAXEnabledAttribute) {
+        emit(Result(ok: false, title: actual, text: nil, focused: false, attachments: [], attachmentsKnown: false, axTrusted: axTrusted, axError: nil, error: "发送按钮不可用（可能额度已用完或正在生成）"))
+        exit(0)
+    }
+    let status = AXUIElementPerformAction(button, kAXPressAction as CFString)
+    if status != .success {
+        emit(Result(ok: false, title: actual, text: nil, focused: false, attachments: [], attachmentsKnown: false, axTrusted: axTrusted, axError: axErrorName(status), error: "点击发送失败（AX 错误 \(axErrorName(status))）"))
+        exit(0)
+    }
+    emit(Result(ok: true, title: actual, text: nil, focused: true, attachments: [], attachmentsKnown: true, axTrusted: axTrusted, axError: nil, error: nil))
+    exit(0)
+}
+
 var seenAttachmentNames = Set<String>()
 let uniqueAttachments = attachments.filter { seenAttachmentNames.insert($0.name).inserted }
 
@@ -179,10 +250,9 @@ let result = Result(
     text: selected?.text,
     focused: selected?.focused ?? false,
     attachments: uniqueAttachments,
-    attachmentsKnown: !textAreas.isEmpty,
+    attachmentsKnown: !textAreas.isEmpty && unresolvedRemovalControls == 0,
     axTrusted: axTrusted,
     axError: nil,
     error: nil
 )
-let data = try! JSONEncoder().encode(result)
-FileHandle.standardOutput.write(data)
+emit(result)

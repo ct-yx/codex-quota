@@ -87,8 +87,21 @@ async function doctor(requestAccess) {
     safeResult.characterCount = safeResult.text.length;
     delete safeResult.text;
   }
+  if (Array.isArray(safeResult.attachments)) {
+    safeResult.attachmentNames = safeResult.attachments.map((item) => item.name).filter(Boolean);
+    safeResult.attachmentPathsResolved = safeResult.attachments.filter((item) => item.path).length;
+    delete safeResult.attachments;
+  }
+  if (Array.isArray(safeResult.imageAttachments)) {
+    safeResult.imageAttachmentCount = safeResult.imageAttachments.length;
+    delete safeResult.imageAttachments;
+  }
+  if (Array.isArray(safeResult.unsupportedAttachments)) {
+    safeResult.unsupportedAttachmentCount = safeResult.unsupportedAttachments.length;
+    delete safeResult.unsupportedAttachments;
+  }
   console.log(JSON.stringify(safeResult, null, 2));
-  if (!result.ok && process.platform === "darwin") console.log("请到：系统设置 → 隐私与安全性 → 辅助功能，允许 read-codex-draft，然后重新执行 codex-quota doctor。");
+  if (!result.ok && process.platform === "darwin") console.log("请到：系统设置 → 无障碍，允许 Read Codex Draft.app，然后重新执行 codex-quota doctor。");
 }
 
 async function status(asJson) {

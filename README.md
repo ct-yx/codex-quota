@@ -47,7 +47,7 @@
 
 ## macOS 输入框权限
 
-读取 Codex 桌面端输入框需要 macOS Accessibility 权限。程序不能替你授予这个权限。
+读取 Codex 桌面端输入框需要 macOS 的桌面控制权限。macOS 27.3 起，这类权限由“系统与 App 保护覆盖”管理，“无障碍”页只显示屏幕朗读、语音控制等系统辅助技术，第三方程序不会出现在那里。程序不能替你授予这个权限。
 
 首次设置：
 
@@ -55,9 +55,10 @@
 
 然后在系统设置中允许辅助程序：
 
-1. 打开“系统设置 → 无障碍”。
-2. 添加并允许 `~/.codex-quota/Read Codex Draft.app`。
-3. 回到终端执行 `codex-quota doctor`，确认读取能力可用。
+1. 打开“系统设置 → 系统与 App 保护覆盖”。
+2. 点 `+`，添加 `~/.codex-quota/Read Codex Draft.app`。
+3. 在加号菜单里选“选取App…”，添加 `Read Codex Draft.app` 后再勾选 ChatGPT（Codex 桌面端）；需要更宽权限时可选“覆盖系统保护”。
+4. 回到终端执行 `codex-quota doctor`，确认读取能力可用。
 
 普通监控不会自动弹出权限窗口；没有权限时只会跳过草稿续跑并在状态中显示原因。Windows 版本后续使用对应的 UI Automation 适配器，Node 监控核心保持不变。
 

@@ -101,7 +101,9 @@ async function doctor(requestAccess) {
     delete safeResult.unsupportedAttachments;
   }
   console.log(JSON.stringify(safeResult, null, 2));
-  if (!result.ok && process.platform === "darwin") console.log("请到：系统设置 → 无障碍，允许 Read Codex Draft.app，然后重新执行 codex-quota doctor。");
+  if (!result.ok && process.platform === "darwin") {
+    console.log("请到：系统设置 → 系统与 App 保护覆盖，点 + 添加 " + (result.appPath || "~/.codex-quota/Read Codex Draft.app") + "，选“选取App…”并勾选 ChatGPT，然后重新执行 codex-quota doctor。");
+  }
 }
 
 async function status(asJson) {

@@ -18,14 +18,40 @@ struct Result: Codable {
     let focused: Bool
     let attachments: [Attachment]
     let attachmentsKnown: Bool
+    let axTrusted: Bool
+    let axError: String?
     let error: String?
 }
+
+var lastAXError: AXError = .success
 
 func attribute(_ element: AXUIElement, _ key: String) -> AnyObject? {
     var value: CFTypeRef?
     let status = AXUIElementCopyAttributeValue(element, key as CFString, &value)
-    guard status == .success else { return nil }
+    guard status == .success else { lastAXError = status; return nil }
     return value
+}
+
+func axErrorName(_ error: AXError) -> String {
+    switch error {
+    case .success: return "success"
+    case .failure: return "failure"
+    case .illegalArgument: return "illegalArgument"
+    case .invalidUIElement: return "invalidUIElement"
+    case .invalidUIElementObserver: return "invalidUIElementObserver"
+    case .cannotComplete: return "cannotComplete"
+    case .attributeUnsupported: return "attributeUnsupported"
+    case .actionUnsupported: return "actionUnsupported"
+    case .notificationUnsupported: return "notificationUnsupported"
+    case .notImplemented: return "notImplemented"
+    case .notificationAlreadyRegistered: return "notificationAlreadyRegistered"
+    case .notificationNotRegistered: return "notificationNotRegistered"
+    case .apiDisabled: return "apiDisabled"
+    case .noValue: return "noValue"
+    case .parameterizedAttributeUnsupported: return "parameterizedAttributeUnsupported"
+    case .notEnoughPrecision: return "notEnoughPrecision"
+    @unknown default: return "unknown(\(error.rawValue))"
+    }
 }
 
 func stringAttribute(_ element: AXUIElement, _ key: String) -> String? {
@@ -57,19 +83,10 @@ func runningCodex() -> NSRunningApplication? {
     }
 }
 
-let requestAccess = CommandLine.arguments.contains("--request-access")
-if !AXIsProcessTrusted() {
-    if requestAccess {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-    }
-    let data = try! JSONEncoder().encode(Result(ok: false, title: nil, text: nil, focused: false, attachments: [], attachmentsKnown: false, error: "macOS Accessibility 权限未开启"))
-    FileHandle.standardOutput.write(data)
-    exit(0)
-}
+let axTrusted = AXIsProcessTrusted()
 
 guard let application = runningCodex() else {
-    let data = try! JSONEncoder().encode(Result(ok: false, title: nil, text: nil, focused: false, attachments: [], attachmentsKnown: false, error: "找不到正在运行的 ChatGPT/Codex 桌面端"))
+    let data = try! JSONEncoder().encode(Result(ok: false, title: nil, text: nil, focused: false, attachments: [], attachmentsKnown: false, axTrusted: axTrusted, axError: nil, error: "找不到正在运行的 ChatGPT/Codex 桌面端"))
     FileHandle.standardOutput.write(data)
     exit(0)
 }
@@ -142,7 +159,10 @@ func visit(_ element: AXUIElement, depth: Int) {
 }
 
 guard let focusedWindow = elementAttribute(appElement, kAXFocusedWindowAttribute) else {
-    let data = try! JSONEncoder().encode(Result(ok: false, title: nil, text: nil, focused: false, attachments: [], attachmentsKnown: false, error: "找不到当前焦点的 Codex 窗口"))
+    let detail = axTrusted
+        ? "找不到当前焦点的 Codex 窗口（AX 错误 \(axErrorName(lastAXError))）"
+        : "无法读取 Codex 窗口（AX 错误 \(axErrorName(lastAXError))）。请在系统设置 → 系统与 App 保护覆盖中添加 Read Codex Draft.app，并允许它控制 ChatGPT。"
+    let data = try! JSONEncoder().encode(Result(ok: false, title: nil, text: nil, focused: false, attachments: [], attachmentsKnown: false, axTrusted: axTrusted, axError: axErrorName(lastAXError), error: detail))
     FileHandle.standardOutput.write(data)
     exit(0)
 }
@@ -160,6 +180,8 @@ let result = Result(
     focused: selected?.focused ?? false,
     attachments: uniqueAttachments,
     attachmentsKnown: !textAreas.isEmpty,
+    axTrusted: axTrusted,
+    axError: nil,
     error: nil
 )
 let data = try! JSONEncoder().encode(result)

@@ -14,8 +14,8 @@ const HELPER = path.join(APP_CONTENTS, "MacOS", "read-codex-draft");
 async function ensureHelper() {
   if (process.platform !== "darwin") return null;
   try {
-    const [sourceStat, infoStat, helperStat] = await Promise.all([fs.stat(SOURCE), fs.stat(INFO), fs.stat(HELPER)]);
-    if (helperStat.mtimeMs >= sourceStat.mtimeMs && helperStat.mtimeMs >= infoStat.mtimeMs) return HELPER;
+    const [sourceStat, infoStat, helperStat, signatureStat] = await Promise.all([fs.stat(SOURCE), fs.stat(INFO), fs.stat(HELPER), fs.stat(path.join(APP_CONTENTS, "_CodeSignature", "CodeResources"))]);
+    if (signatureStat.isFile() && helperStat.mtimeMs >= sourceStat.mtimeMs && helperStat.mtimeMs >= infoStat.mtimeMs) return HELPER;
   } catch {}
   await fs.mkdir(path.dirname(HELPER), { recursive: true });
   await fs.copyFile(INFO, path.join(APP_CONTENTS, "Info.plist"));
@@ -25,6 +25,13 @@ async function ensureHelper() {
     child.stderr.on("data", (chunk) => { error += chunk; });
     child.on("error", reject);
     child.on("close", (code) => code === 0 ? resolve() : reject(new Error(error.trim() || "swiftc 编译草稿读取适配器失败")));
+  });
+  await new Promise((resolve, reject) => {
+    const child = spawn("codesign", ["--force", "--sign", "-", APP_DIR], { stdio: ["ignore", "pipe", "pipe"] });
+    let error = "";
+    child.stderr.on("data", (chunk) => { error += chunk; });
+    child.on("error", reject);
+    child.on("close", (code) => code === 0 ? resolve() : reject(new Error(error.trim() || "codesign 签名 Read Codex Draft.app 失败")));
   });
   return HELPER;
 }
@@ -69,30 +76,42 @@ async function resolveAttachmentPaths(attachments) {
   return { items, unresolved: false };
 }
 
-function runHelper(helper, requestAccess = false) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(helper, requestAccess ? ["--request-access"] : [], { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
+async function runHelper(requestAccess = false) {
+  const stamp = process.pid + "-" + Date.now();
+  const outPath = path.join(os.tmpdir(), "codex-quota-draft-" + stamp + ".json");
+  const errPath = path.join(os.tmpdir(), "codex-quota-draft-" + stamp + ".err");
+  const args = ["-n", "-g", "-a", APP_DIR, "-o", outPath, "--stderr", errPath];
+  if (requestAccess) args.push("--args", "--request-access");
+  await new Promise((resolve, reject) => {
+    const child = spawn("/usr/bin/open", args, { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
     child.stderr.on("data", (chunk) => { stderr += chunk; });
     child.on("error", reject);
-    child.on("close", (code) => {
-      if (code !== 0) reject(new Error(stderr.trim() || "草稿读取适配器退出失败"));
-      else {
-        try { resolve(JSON.parse(stdout)); }
-        catch { reject(new Error("草稿读取适配器返回了无效结果")); }
-      }
-    });
+    child.on("close", (code) => code === 0 ? resolve() : reject(new Error(stderr.trim() || "无法启动 Read Codex Draft.app")));
   });
+  let stdout = "";
+  let stderr = "";
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    try {
+      stdout = await fs.readFile(outPath, "utf8");
+      if (stdout.trim()) break;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  try { stderr = await fs.readFile(errPath, "utf8"); } catch {}
+  await Promise.all([fs.rm(outPath, { force: true }), fs.rm(errPath, { force: true })]);
+  if (!stdout.trim()) throw new Error(stderr.trim() || "草稿读取适配器没有返回结果");
+  try { return JSON.parse(stdout); }
+  catch { throw new Error("草稿读取适配器返回了无效结果"); }
 }
 
 export async function readCodexDraft(expectedTitle, options = {}) {
   if (process.platform !== "darwin") return { ok: false, supported: false, detail: "当前平台暂未提供 Codex 输入框读取适配器" };
   try {
     const helper = await ensureHelper();
-    const result = await runHelper(helper, Boolean(options.requestAccess));
-    if (!result.ok) return { ok: false, supported: true, detail: result.error || "无法读取 Codex 输入框" };
+    const result = await runHelper(Boolean(options.requestAccess));
+    if (!result.ok) return { ok: false, supported: true, detail: result.error || "无法读取 Codex 输入框", appPath: APP_DIR, axTrusted: Boolean(result.axTrusted), axError: result.axError || null };
     const actualTitle = String(result.title || "").trim();
     const expected = String(expectedTitle || "").trim();
     if (expected && actualTitle !== expected) {
@@ -115,8 +134,8 @@ export async function requestCodexAccessibility() {
   if (process.platform !== "darwin") return { ok: false, supported: false, detail: "当前平台暂未提供 Codex 输入框读取适配器" };
   try {
     const helper = await ensureHelper();
-    const result = await runHelper(helper, true);
-    return { ok: Boolean(result.ok), supported: true, detail: result.error || (result.ok ? "权限已开启" : "请在系统设置中允许辅助功能权限"), appPath: APP_DIR };
+    const result = await runHelper(true);
+    return { ok: Boolean(result.ok), supported: true, detail: result.error || (result.ok ? "权限已开启" : "请在系统设置 → 系统与 App 保护覆盖 中添加 Read Codex Draft.app，并允许它控制 ChatGPT"), appPath: APP_DIR, axTrusted: Boolean(result.axTrusted), axError: result.axError || null };
   } catch (error) {
     return { ok: false, supported: true, detail: error.message };
   }

@@ -1,0 +1,9 @@
+{
+  "name": "codex-quota",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Codex quota monitor and safe session resumer",
+  "bin": { "codex-quota": "bin/codex-quota.mjs" },
+  "scripts": { "test": "node --test" }
+}

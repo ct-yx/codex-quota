@@ -165,6 +165,31 @@ export async function scanCandidates(sinceMs = 86400000) {
   return [...candidates.values()].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+function dayDirectory(date) {
+  return path.join(SESSION_ROOT, String(date.getUTCFullYear()), String(date.getUTCMonth() + 1).padStart(2, "0"), String(date.getUTCDate()).padStart(2, "0"));
+}
+
+async function directRolloutFiles(threadId, indexedMatch) {
+  const stamp = timestamp(indexedMatch?.item?.updated_at);
+  const base = new Date(stamp || Date.now());
+  const directories = new Set();
+  for (let offset = -1; offset <= 1; offset += 1) directories.add(dayDirectory(new Date(base.getTime() + offset * 86400000)));
+  const found = [];
+  for (const dir of directories) {
+    let entries = [];
+    try { entries = await fs.readdir(dir); } catch { continue; }
+    for (const name of entries) {
+      if (!name.startsWith("rollout-") || !name.endsWith(".jsonl") || !name.includes(threadId)) continue;
+      const file = path.join(dir, name);
+      const head = await readHead(file);
+      if (!sessionMetaMatches(head, threadId)) continue;
+      const stat = await fs.stat(file).catch(() => null);
+      found.push({ file, metadata: indexedMatch?.item || {}, updatedAt: stat?.mtimeMs || 0 });
+    }
+  }
+  return found;
+}
+
 export async function findThreadInfo(threadId) {
   const indexed = await indexSessions();
   const indexedMatch = [...indexed].reverse().find((entry) => entry.id === threadId);
@@ -173,14 +198,17 @@ export async function findThreadInfo(threadId) {
     const indexedPath = safeRolloutPath(indexedMatch.item.rollout_path);
     if (indexedPath) files.push({ file: indexedPath, metadata: indexedMatch.item, updatedAt: timestamp(indexedMatch.item.updated_at) || 0 });
   }
-  for (const file of await recentFallbackFiles()) {
-    const head = await readHead(file);
-    const match = sessionMetaMatches(head, threadId);
-    if (match) {
-      const childId = match.payload.id || match.payload.session_id || threadId;
-      const metadata = indexed.find((entry) => entry.id === String(childId))?.item || {};
-      const stat = await fs.stat(file).catch(() => null);
-      files.push({ file, metadata, updatedAt: stat?.mtimeMs || 0 });
+  files.push(...await directRolloutFiles(threadId, indexedMatch));
+  if (!files.length) {
+    for (const file of await recentFallbackFiles()) {
+      const head = await readHead(file);
+      const match = sessionMetaMatches(head, threadId);
+      if (match) {
+        const childId = match.payload.id || match.payload.session_id || threadId;
+        const metadata = indexed.find((entry) => entry.id === String(childId))?.item || {};
+        const stat = await fs.stat(file).catch(() => null);
+        files.push({ file, metadata, updatedAt: stat?.mtimeMs || 0 });
+      }
     }
   }
   files.sort((a, b) => b.updatedAt - a.updatedAt);

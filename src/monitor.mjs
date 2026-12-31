@@ -225,7 +225,13 @@ export async function runMonitor(options = {}) {
     // 新一轮启动时，如果 5 小时额度仍有剩余，清掉旧周期的候选。
     state.trackedSessions = [];
   }
-  for (const thread of state.manualThreads || []) await updateDraftStatus(thread);
+  for (const thread of state.manualThreads || []) {
+    const inspected = await inspectThread(thread.threadId);
+    thread.title = inspected.title || thread.title || "<待识别标题>";
+    thread.lastStatus = inspected.status;
+    thread.lastReason = inspected.reason;
+    await updateDraftStatus(thread);
+  }
   await saveState(state);
 
   let previous = quota;
